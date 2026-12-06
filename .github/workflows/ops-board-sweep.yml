@@ -1,11 +1,13 @@
-# Ops board check for ops-bot (github.com/users/AdrienDBe/projects/1): labels
-# cards dragged to "Ready for Claude" and deletes issues removed from the board.
+# Every 15 minutes, two calls to ops-bot (private repo, Vercel):
+#   sweep   the Ops board check (github.com/users/AdrienDBe/projects/1): labels
+#           cards dragged to "Ready for Claude", deletes issues removed from it.
+#   sentry  the Sentry poller (ops-bot api/sentry.ts): new errors become issues
+#           in WHO_Indicator_Explorer plus a Discord ping. Sentry's free plan
+#           has no Discord or webhook alerts, so ops-bot asks instead.
 # Lives in this public repo because public repos get unlimited Actions minutes.
 # The secret is in this repo's Actions secrets; only the URL is visible here.
-#
-# sentry-dry: run by hand only, while the Sentry poller (ops-bot api/sentry.ts)
-# is checked. It lists what would be filed and writes nothing. This repo's logs
-# are public, so it prints Sentry short ids and counts, never error text.
+# Logs are public: the sentry job prints counts, Sentry short ids and issue
+# numbers, never error text.
 name: ops-board-sweep
 on:
   schedule:
@@ -21,14 +23,15 @@ jobs:
           curl -sS --fail-with-body --max-time 60 -X POST \
             -H "Authorization: Bearer ${{ secrets.OPS_BOT_SWEEP_SECRET }}" \
             "https://ops-bot-neon.vercel.app/api/github?task=sweep"
-  sentry-dry:
-    if: github.event_name == 'workflow_dispatch'
+  sentry:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
       - run: |
           curl -sS --fail-with-body --max-time 60 -X POST \
             -H "Authorization: Bearer ${{ secrets.OPS_BOT_SWEEP_SECRET }}" \
-            "https://ops-bot-neon.vercel.app/api/sentry?dry=1" -o out.json || { head -c 300 out.json; exit 1; }
-          # The probe line is either "<id>: event read, N stack frames" or "<id>: <API error>": no error text either way.
-          jq '{seen, would_file: [.pending[] | split(":")[0]], probe, error}' out.json
+            "https://ops-bot-neon.vercel.app/api/sentry" -o out.json || { head -c 300 out.json; exit 1; }
+          jq '{seen, filed, error}' out.json
+          # An error ops-bot couldn't file (e.g. its event unreadable) fails the
+          # run, so GitHub's failure email says so; it is retried next run.
+          jq -e '[.filed[] | select(.error)] | length == 0' out.json > /dev/null
