@@ -14,6 +14,11 @@ on:
     - cron: "*/15 * * * *"
   workflow_dispatch:
 permissions: {}
+# One run at a time: two overlapping Sentry polls could both post the same
+# comeback (ops-bot has no lock). A run that finds one in progress waits for it.
+concurrency:
+  group: ops-board-sweep
+  cancel-in-progress: false
 jobs:
   sweep:
     runs-on: ubuntu-latest
